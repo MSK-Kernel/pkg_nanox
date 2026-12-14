@@ -5,15 +5,15 @@
  * window manager (nanowm) and the client library are linked into it, and this
  * file is the client.  `nanox` in the shell runs main(), which puts the
  * desktop on the kernel framebuffer and returns to the shell on Ctrl+Q or
- * "Quit to shell" in the Start menu.
+ * "Quit to shell" in the Applications menu.
  *
  * One client owns every window (a linked-server Nano-X program runs the server
  * in the same thread, driven by GrGetNextEvent), so the whole desktop is drawn
  * by the code below:
  *
  *   wallpaper     gradient with a big clock
- *   taskbar       Start button, one button per open window, clock
- *   Start menu    Terminal, DOOM (only when it is installed), System Info, Quit
+ *   taskbar       Applications button, one button per open window, clock
+ *   Applications menu  Terminal, DOOM (only when it is installed), System Info, Quit
  *   Terminal      runs shell commands through the kernel's execute_command();
  *                 output is captured with the kernel's tanja_out_hook.  Typing
  *                 `doom` there (or choosing DOOM in the menu) hands the whole
@@ -45,8 +45,8 @@ extern void GsRedrawScreen(void);	/* the server is linked into this program */
 #define BAR_H		44
 #define PAD		12
 #define START_X		8
-#define START_W		104
-#define BTN_X0		124
+#define START_W		128
+#define BTN_X0		148
 #define BTN_W		132
 #define BTN_GAP		8
 
@@ -54,6 +54,8 @@ extern void GsRedrawScreen(void);	/* the server is linked into this program */
 #define MENU_ITEM_H	44
 #define MENU_HEAD_H	64
 #define MENU_PAD	6
+
+#define SYS_H		160		/* System Info window height */
 
 #define TCOLS		96
 #define TROWS		30
@@ -334,13 +336,9 @@ draw_bar(void)
 	fill(w_bar, 0, 0, scr_w, BAR_H, C_BAR);
 	fill(w_bar, 0, 0, scr_w, 1, C_BAR_LINE);
 
-	/* start button */
+	/* the Applications button opens the menu */
 	fill(w_bar, START_X, 6, START_W, BAR_H - 12, menu_open ? C_ACCENT : C_ACCENT_DK);
-	fill(w_bar, START_X + 12, 15, 6, 6, C_TEXT);
-	fill(w_bar, START_X + 20, 15, 6, 6, C_TEXT);
-	fill(w_bar, START_X + 12, 23, 6, 6, C_TEXT);
-	fill(w_bar, START_X + 20, 23, 6, 6, C_TEXT);
-	text(w_bar, f_ui, START_X + 38, 15, "Start", C_TEXT);
+	text(w_bar, f_ui, START_X + (START_W - text_w(f_ui, "Applications")) / 2, 15, "Applications", C_TEXT);
 
 	if (term_shown)
 		draw_task_button(slot++, "Terminal", 1, focus == w_term);
@@ -696,8 +694,8 @@ draw_sys(void)
 	uint32_t up = get_uptime_ms() / 1000;
 	int y = 20;
 
-	fill(w_sys, 0, 0, 340, 190, C_CARD);
-	frame(w_sys, 0, 0, 339, 189, C_CARD_EDGE);
+	fill(w_sys, 0, 0, 340, SYS_H, C_CARD);
+	frame(w_sys, 0, 0, 339, SYS_H - 1, C_CARD_EDGE);
 
 	text(w_sys, f_ui, PAD + 4, y, "Screen", C_ACCENT);
 	sprintf(buf, "%dx%d, 32bpp", scr_w, scr_h);
@@ -714,10 +712,7 @@ draw_sys(void)
 
 	text(w_sys, f_ui, PAD + 4, y, "Uptime", C_ACCENT);
 	sprintf(buf, "%u:%02u:%02u", (unsigned)(up / 3600), (unsigned)((up / 60) % 60), (unsigned)(up % 60));
-	text(w_sys, f_ui, PAD + 96, y, buf, C_TEXT); y += 28;
-
-	text(w_sys, f_ui, PAD + 4, y, "DOOM", C_ACCENT);
-	text(w_sys, f_ui, PAD + 96, y, doom_installed() ? "installed" : "not installed (pkg install doom)", C_TEXT);
+	text(w_sys, f_ui, PAD + 96, y, buf, C_TEXT);
 }
 
 /* opening and closing windows */
@@ -786,7 +781,7 @@ on_click(int rx, int ry)
 		if (it == -1) return;			/* header: keep the menu */
 		menu_hide();				/* click outside closes it */
 		if (ry >= scr_h - BAR_H && rx >= START_X && rx < START_X + START_W)
-			return;				/* ...and a click on Start just toggles */
+			return;				/* ...and a click on Applications just toggles */
 	}
 
 	if (ry >= scr_h - BAR_H) {
@@ -928,7 +923,6 @@ run_desktop(void)
 	term_clear();
 	memset(thist, 0, sizeof thist);
 	thist_n = thist_pos = 0;
-	term_puts("TanjaOS terminal  -  type 'doom' to play, 'exit' to close\n\n");
 	term_prompt();
 
 	/* wallpaper: an undecorated window of our own (the built-in window
@@ -951,7 +945,7 @@ run_desktop(void)
 			       MENU_W, menu_h, C_CARD);
 	GrSelectEvents(w_menu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
 			       GR_EVENT_MASK_MOUSE_MOTION | GR_EVENT_MASK_MOUSE_POSITION);
-	/* not mapped until Start is clicked */
+	/* not mapped until Applications is clicked */
 
 	w_term = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
 			       "Terminal", GR_ROOT_WINDOW_ID,
@@ -960,7 +954,7 @@ run_desktop(void)
 			       GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_BUTTON_DOWN);
 
 	w_sys = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
-			      "System Info", GR_ROOT_WINDOW_ID, scr_w - 340 - 60, 96, 340, 190, C_CARD);
+			      "System Info", GR_ROOT_WINDOW_ID, scr_w - 340 - 60, 96, 340, SYS_H, C_CARD);
 	GrSelectEvents(w_sys, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_CLOSE_REQ |
 			      GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_KEY_DOWN);
 

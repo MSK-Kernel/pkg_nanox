@@ -21,7 +21,7 @@ The binary is **not** part of the TanjaOS tree. It ships as a package from
 | `tanja/mou_tanja.c` | PS/2 mouse packet assembler (absolute position) |
 | `tanja/kbd_tanja.c` | PS/2 set-1 scancode to MWKEY keyboard driver |
 | `tanja/tanja_os.c` | OS glue: input pump, clock, screen ownership, shims |
-| `nanox_main.c` | the desktop: wallpaper and clock, taskbar, Start menu, Terminal, System Info, DOOM launcher |
+| `nanox_main.c` | the desktop: wallpaper and clock, taskbar, Applications menu, Terminal, System Info, DOOM launcher |
 
 ## Build
 
@@ -46,7 +46,7 @@ pkg install nanox
 nanox
 ```
 
-Ctrl+Q quits, as does *Quit to shell* in the Start menu. The Start menu lists
+Ctrl+Q quits, as does *Quit to shell* in the Applications menu. The Applications menu lists
 Terminal, System Info and, only when it is installed, DOOM. Typing `doom` in the
 Terminal (or choosing it in the menu) gives the whole screen to DOOM and brings
 the desktop back when it quits.
