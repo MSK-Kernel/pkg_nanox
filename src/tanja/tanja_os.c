@@ -31,8 +31,10 @@ void tanja_input_poll(void)
 		b = inb(0x60);
 		if (st & 0x20)
 			tanja_mouse_byte(b);
-		else
+		else {
+			tanja_hotkey_feed(b);	/* Ctrl+Alt+F3 leaves the desktop for the login */
 			tanja_kbd_push(b);
+		}
 	}
 }
 

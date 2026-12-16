@@ -20,9 +20,11 @@ void tanja_input_poll(void);
 void tanja_mouse_byte(uint8_t byte);
 
 /* keyboard scancode queue (kbd_tanja.c) */
-void tanja_kbd_push(uint8_t byte);
-int  tanja_kbd_quit(void);	/* 1 once Ctrl+Q or Ctrl+Esc was typed */	/* raw byte as it came from the port */
+void tanja_kbd_push(uint8_t byte);	/* raw byte as it came from the port */
 void tanja_kbd_reset(void);
+
+/* kernel: tracks Ctrl+Alt+F3 (login) in every scancode; may not return */
+void tanja_hotkey_feed(uint8_t sc);
 
 /* turn the kernel console off/on around the desktop */
 void tanja_screen_takeover(void);

@@ -47,25 +47,12 @@ static int pending_e0;			/* an 0xE0 prefix is waiting for its byte */
 
 static MWKEYMOD key_modstate;
 
-/* Ctrl+Q / Ctrl+Esc: the desktop watches this directly, because the window
- * manager owns keyboard focus and does not always pass key events on */
-static int quit_request;
-
 void
 tanja_kbd_reset(void)
 {
 	kq_head = kq_tail = 0;
 	pending_e0 = 0;
 	key_modstate = 0;
-	quit_request = 0;
-}
-
-int
-tanja_kbd_quit(void)
-{
-	int r = quit_request;
-	quit_request = 0;
-	return r;
 }
 
 /* called from the input pump with one raw byte from port 0x60 */
@@ -212,10 +199,6 @@ TAN_Read(MWKEY *kbuf, MWKEYMOD *modifiers, MWSCANCODE *scancode)
 		/* a modifier or lock: state changed, nothing to deliver */
 		return KBD_NODATA;
 	}
-
-	if (pressed && (key_modstate & (MWKMOD_LCTRL | MWKMOD_RCTRL)) &&
-	    (mwkey == 'q' || mwkey == 'Q' || mwkey == MWKEY_ESCAPE))
-		quit_request = 1;
 
 	*kbuf = mwkey;
 	*modifiers = key_modstate;

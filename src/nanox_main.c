@@ -4,8 +4,9 @@
  * This is the payload of the `nanox` package: the Nano-X server, its built-in
  * window manager (nanowm) and the client library are linked into it, and this
  * file is the client.  `nanox` in the shell runs main(), which puts the
- * desktop on the kernel framebuffer and returns to the shell on Ctrl+Q or
- * "Quit to shell" in the Applications menu.
+ * desktop on the kernel framebuffer and returns when you choose Quit in the
+ * Applications menu.  Ctrl+Alt+F3 is handled by the kernel, not by this program:
+ * it leaves the desktop from anywhere for a fresh login and shell.
  *
  * One client owns every window (a linked-server Nano-X program runs the server
  * in the same thread, driven by GrGetNextEvent), so the whole desktop is drawn
@@ -295,15 +296,10 @@ draw_desk_clock(void)
 static void
 draw_wallpaper(void)
 {
-	char buf[64];
-
 	wall_rect(0, 0, scr_w, scr_h);
 	draw_desk_clock();
 
 	text(w_desk, f_ui, CLK_X + 2, CLK_Y - 34, "TanjaOS", C_ACCENT);
-	sprintf(buf, "%s@%s", acc_cur_name() ? acc_cur_name() : "user", acc_hostname());
-	text_right(w_desk, f_ui, scr_w - PAD - 4, scr_h - BAR_H - 28, buf, C_DIM);
-	text_right(w_desk, f_ui, scr_w - PAD - 4, scr_h - BAR_H - 46, "Ctrl+Q  quit to shell", C_DIM);
 }
 
 /* taskbar */
@@ -380,7 +376,7 @@ menu_label(int id)
 	case MI_TERM: return "Terminal";
 	case MI_DOOM: return "DOOM";
 	case MI_SYS:  return "System Info";
-	default:      return "Quit to shell";
+	default:      return "Quit";
 	}
 }
 
@@ -803,9 +799,6 @@ on_tick(void)
 {
 	struct now n;
 
-	if (tanja_kbd_quit())
-		running = 0;
-
 	rtc_now(&n);
 	if (n.s != last_sec) {
 		last_sec = n.s;
@@ -853,12 +846,6 @@ on_event(GR_EVENT* ev)
 		break;
 
 	case GR_EVENT_TYPE_KEY_DOWN:
-		if (ev->keystroke.modifiers & MWKMOD_CTRL) {
-			if (ev->keystroke.ch == 'q' || ev->keystroke.ch == 'Q') {
-				running = 0;
-				break;
-			}
-		}
 		if (ev->keystroke.ch == MWKEY_ESCAPE && menu_open) {
 			menu_hide();
 			break;

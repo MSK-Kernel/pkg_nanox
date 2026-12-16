@@ -46,7 +46,9 @@ pkg install nanox
 nanox
 ```
 
-Ctrl+Q quits, as does *Quit to shell* in the Applications menu. The Applications menu lists
+*Quit* in the Applications menu leaves the desktop. Ctrl+Alt+F3 is handled by the
+kernel (it needs `tanja_hotkey_feed`): from anywhere it goes to a fresh login, then
+the shell. The Applications menu lists
 Terminal, System Info and, only when it is installed, DOOM. Typing `doom` in the
 Terminal (or choosing it in the menu) gives the whole screen to DOOM and brings
 the desktop back when it quits.
