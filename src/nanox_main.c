@@ -35,6 +35,9 @@
 
 /* kernel services that are not in tanja.h */
 extern void (*tanja_out_hook)(char c);
+extern void (*tanja_idle_hook)(void);	/* called while the network code waits */
+extern int  exec_get_depth(void);
+extern const char* acc_cur_home(void);
 extern int  fs_file_exists(const char* path);
 extern void fs_get_current_path(char* path);
 extern int  mouse_enable(int on);
@@ -507,17 +510,35 @@ term_puts(const char* s)
 	while (*s) term_put(*s++);
 }
 
+/* the working directory the way the kernel shell shows it: the home directory
+ * is ~, something below it ~/sub, anything else the absolute path */
+static void
+term_put_path(void)
+{
+	char cwd[256];
+	const char* home = acc_cur_home();
+	int hl = 0, i;
+
+	fs_get_current_path(cwd);
+	if (home)
+		while (home[hl]) hl++;
+	if (hl > 0) {
+		for (i = 0; i < hl && cwd[i] == home[i]; i++)
+			;
+		if (i == hl && cwd[hl] == 0) { term_put('~'); return; }
+		if (i == hl && cwd[hl] == '/') { term_put('~'); term_puts(cwd + hl); return; }
+	}
+	term_puts(cwd);
+}
+
 static void
 term_prompt(void)
 {
-	char cwd[256];
-
-	fs_get_current_path(cwd);
 	term_puts(acc_cur_name() ? acc_cur_name() : "user");
 	term_put('@');
 	term_puts(acc_hostname());
 	term_put(':');
-	term_puts(cwd);
+	term_put_path();
 	term_puts("# ");
 	tin_len = 0;
 }
@@ -596,6 +617,64 @@ run_fullscreen(const char* cmd)
 }
 
 static void show_terminal(void);
+static void on_event(GR_EVENT* ev);
+
+/* While a command runs (pkg install can take minutes) this program is inside
+ * execute_command() and could not otherwise do anything: the output would only
+ * appear at the end, the pointer and clock would stop, and Ctrl+Alt+F3 would
+ * never be read.  So the command's output is drawn as it arrives, and the
+ * kernel's network wait loops call term_service() to keep the desktop alive. */
+static uint32_t term_last_draw;
+static int term_cancel, term_in_service, term_exec_base;
+
+static void
+term_hook(char c)
+{
+	uint32_t now = get_uptime_ms();
+
+	term_put(c);
+	if (now - term_last_draw >= 50) {
+		term_last_draw = now;
+		draw_term();
+	}
+}
+
+static void
+term_service(void)
+{
+	GR_EVENT ev;
+	int n;
+
+	if (term_in_service)
+		return;
+	term_in_service = 1;
+	for (n = 0; n < 16; n++) {
+		GrCheckNextEvent(&ev);
+		if (ev.type == GR_EVENT_TYPE_NONE)
+			break;
+		if (ev.type == GR_EVENT_TYPE_KEY_DOWN) {
+			/* typing is ignored while a command runs, except Ctrl+C */
+			if ((ev.keystroke.modifiers & MWKMOD_CTRL) &&
+			    (ev.keystroke.ch == 'c' || ev.keystroke.ch == 'C'))
+				term_cancel = 1;
+			continue;
+		}
+		if (ev.type == GR_EVENT_TYPE_BUTTON_DOWN || ev.type == GR_EVENT_TYPE_CLOSE_REQ)
+			continue;	/* no menus or window changes under a running command */
+		on_event(&ev);
+	}
+	term_in_service = 0;
+
+	if (term_cancel) {
+		term_cancel = 0;
+		/* only a program can be stopped; a builtin command runs to its end */
+		if (exec_get_depth() > term_exec_base) {
+			term_puts("^C\n");
+			draw_term();
+			exit(130);	/* unwinds the running program back to execute_command() */
+		}
+	}
+}
 
 static void
 term_run(const char* line)
@@ -619,8 +698,12 @@ term_run(const char* line)
 	}
 
 	tbusy = 1;
-	tanja_out_hook = term_put;
+	term_cancel = 0;
+	term_exec_base = exec_get_depth();
+	tanja_out_hook = term_hook;
+	tanja_idle_hook = term_service;
 	execute_command(p);
+	tanja_idle_hook = NULL;
 	tanja_out_hook = NULL;
 	tbusy = 0;
 	/* a nested program's exit clears the raw-keyboard mode and may leave
