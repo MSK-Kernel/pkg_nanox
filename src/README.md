@@ -115,3 +115,14 @@ python3 -m http.server 8000 --directory /tmp        # serves /tmp/pkg_nanox/nano
 export PKG_REPO=http://10.0.2.2:8000/pkg_nanox
 pkg install nanox
 ```
+
+## Windows and the taskbar
+
+- Opening an application (Applications menu) creates its window fresh: in the middle
+  of the screen, and the Terminal starts empty with a new prompt and no history.
+- Clicking an open application's taskbar button minimizes it (the button stays,
+  dimmed); clicking it again restores the window where you left it, with its contents.
+- Closing an application (close box, or `exit` in the Terminal) destroys the window and
+  removes its button. Opening it again starts from scratch.
+- In the Terminal a backspace in a command's output only moves the cursor left, as on
+  a real terminal, so progress displays such as pkg's percentage update in place.

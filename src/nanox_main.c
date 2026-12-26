@@ -59,7 +59,8 @@ extern void GsRedrawScreen(void);	/* the server is linked into this program */
 #define MENU_HEAD_H	64
 #define MENU_PAD	6
 
-#define SYS_H		160		/* System Info window height */
+#define SYS_W		340		/* System Info window size */
+#define SYS_H		160
 
 #define TCOLS		96
 #define TROWS		30
@@ -75,7 +76,9 @@ static GR_TIMER_ID	timer_tick;
 static int		scr_w, scr_h;
 static int		running = 1;
 
-static int		term_shown, sys_shown, menu_open;
+/* term_shown / sys_shown: the window is open, so it has a taskbar button.
+ * term_min / sys_min: it is minimized (hidden, the button stays). */
+static int		term_shown, sys_shown, term_min, sys_min, menu_open;
 static int		menu_hover = -1;
 static int		term_cw, term_ch;	/* terminal cell size */
 static int		term_w, term_h;		/* terminal client size */
@@ -314,14 +317,14 @@ btn_x(int i)
 }
 
 static void
-draw_task_button(int i, const char* label, int shown, int active)
+draw_task_button(int i, const char* label, int minimized, int active)
 {
 	int x = btn_x(i);
 
 	fill(w_bar, x, 6, BTN_W, BAR_H - 12, active ? C_HOVER : C_BTN);
-	if (shown)
+	if (!minimized)
 		fill(w_bar, x + 10, BAR_H - 9, BTN_W - 20, 3, active ? C_ACCENT : C_ACCENT_DK);
-	text(w_bar, f_ui, x + 14, 15, label, C_TEXT);
+	text(w_bar, f_ui, x + 14, 15, label, minimized ? C_DIM : C_TEXT);
 }
 
 static void
@@ -340,9 +343,9 @@ draw_bar(void)
 	text(w_bar, f_ui, START_X + (START_W - text_w(f_ui, "Applications")) / 2, 15, "Applications", C_TEXT);
 
 	if (term_shown)
-		draw_task_button(slot++, "Terminal", 1, focus == w_term);
+		draw_task_button(slot++, "Terminal", term_min, !term_min && focus == w_term);
 	if (sys_shown)
-		draw_task_button(slot++, "System Info", 1, focus == w_sys);
+		draw_task_button(slot++, "System Info", sys_min, !sys_min && focus == w_sys);
 
 	rtc_now(&n);
 	sprintf(buf, "%02d:%02d", n.h, n.m);
@@ -490,7 +493,7 @@ term_put(char c)
 {
 	if (c == '\n') { tnewline(); return; }
 	if (c == '\r') { tcol = 0; return; }
-	if (c == '\b') { if (tcol > 0) { tcol--; tbuf[tcur][tcol] = ' '; } return; }
+	if (c == '\b') { if (tcol > 0) tcol--; return; }
 	if (c == '\t') {
 		int next = (tcol / 8 + 1) * 8;
 		while (tcol < next && tcol < TCOLS) tbuf[tcur][tcol++] = ' ';
@@ -502,6 +505,16 @@ term_put(char c)
 	if (tcol >= TCOLS)
 		tnewline();
 	tbuf[tcur][tcol++] = c;
+}
+
+/* erase the character before the cursor (editing the input line) */
+static void
+term_erase(void)
+{
+	if (tcol > 0) {
+		tcol--;
+		tbuf[tcur][tcol] = ' ';
+	}
 }
 
 static void
@@ -546,6 +559,8 @@ term_prompt(void)
 static void
 draw_term(void)
 {
+	if (!w_term || !term_shown || term_min)
+		return;
 	int r, shown = tnlines < TROWS ? tnlines : TROWS;
 	int bottom = (tcur - tscroll + TLINES * 2) % TLINES;
 
@@ -581,7 +596,7 @@ term_clear(void)
 static void
 term_set_input(const char* s)
 {
-	while (tin_len > 0) { term_put('\b'); tin_len--; }
+	while (tin_len > 0) { term_erase(); tin_len--; }
 	while (*s && tin_len < TIN_MAX - 1) { tin[tin_len++] = *s; term_put(*s++); }
 }
 
@@ -618,6 +633,7 @@ run_fullscreen(const char* cmd)
 
 static void show_terminal(void);
 static void on_event(GR_EVENT* ev);
+static void close_window(GR_WINDOW_ID* w, int* shown, int* minimized);
 
 /* While a command runs (pkg install can take minutes) this program is inside
  * execute_command() and could not otherwise do anything: the output would only
@@ -659,9 +675,7 @@ term_service(void)
 				term_cancel = 1;
 			continue;
 		}
-		if (ev.type == GR_EVENT_TYPE_BUTTON_DOWN || ev.type == GR_EVENT_TYPE_CLOSE_REQ)
-			continue;	/* no menus or window changes under a running command */
-		on_event(&ev);
+		on_event(&ev);		/* clicks, expose, pointer: the desktop stays usable */
 	}
 	term_in_service = 0;
 
@@ -690,7 +704,7 @@ term_run(const char* line)
 		return;
 
 	if (nx_streq(word, "clear")) { term_clear(); return; }
-	if (nx_streq(word, "exit"))  { GrUnmapWindow(w_term); term_shown = 0; return; }
+	if (nx_streq(word, "exit"))  { close_window(&w_term, &term_shown, &term_min); return; }
 	if (nx_streq(word, "nanox")) { term_puts("nanox: already running\n"); return; }
 	if (nx_streq(word, "doom") && doom_installed()) {
 		run_fullscreen(p);
@@ -740,11 +754,13 @@ term_key(GR_EVENT_KEYSTROKE* k)
 			}
 			thist_pos = thist_n;
 			term_run(tin);
+			if (!term_shown)	/* the command was `exit` */
+				return;
 		}
 		term_prompt();
 		tscroll = 0;
 	} else if (ch == MWKEY_BACKSPACE || ch == 127) {
-		if (tin_len > 0) { tin_len--; term_put('\b'); }
+		if (tin_len > 0) { tin_len--; term_erase(); }
 	} else if (ch == MWKEY_UP) {
 		if (thist_pos > 0 && thist_pos > thist_n - THIST) { thist_pos--; term_set_input(thist[thist_pos % THIST]); }
 	} else if (ch == MWKEY_DOWN) {
@@ -769,12 +785,14 @@ term_key(GR_EVENT_KEYSTROKE* k)
 static void
 draw_sys(void)
 {
+	if (!w_sys || !sys_shown || sys_min)
+		return;
 	char buf[80];
 	uint32_t up = get_uptime_ms() / 1000;
 	int y = 20;
 
-	fill(w_sys, 0, 0, 340, SYS_H, C_CARD);
-	frame(w_sys, 0, 0, 339, SYS_H - 1, C_CARD_EDGE);
+	fill(w_sys, 0, 0, SYS_W, SYS_H, C_CARD);
+	frame(w_sys, 0, 0, SYS_W - 1, SYS_H - 1, C_CARD_EDGE);
 
 	text(w_sys, f_ui, PAD + 4, y, "Screen", C_ACCENT);
 	sprintf(buf, "%dx%d, 32bpp", scr_w, scr_h);
@@ -794,14 +812,63 @@ draw_sys(void)
 	text(w_sys, f_ui, PAD + 96, y, buf, C_TEXT);
 }
 
-/* opening and closing windows */
+/* opening and closing windows
+ *
+ * An application window exists only while the application is open.  Opening
+ * one creates it fresh, in the middle of the screen and with nothing left over
+ * from the last time (an empty Terminal with a new prompt), and closing it
+ * destroys it.  Minimizing only hides it, so it comes back where it was. */
+
+#define CAPTION_H	28
+
+static void
+make_term_window(void)
+{
+	int x = (scr_w - term_w) / 2;
+	int y = (scr_h - BAR_H - term_h - CAPTION_H) / 2 + CAPTION_H;
+
+	if (y < CAPTION_H) y = CAPTION_H;
+	w_term = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
+			       "Terminal", GR_ROOT_WINDOW_ID, x, y, term_w, term_h, C_TERM_BG);
+	GrSelectEvents(w_term, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_CLOSE_REQ |
+			       GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_BUTTON_DOWN);
+}
+
+static void
+make_sys_window(void)
+{
+	int x = (scr_w - SYS_W) / 2;
+	int y = (scr_h - BAR_H - SYS_H - CAPTION_H) / 2 + CAPTION_H;
+
+	if (y < CAPTION_H) y = CAPTION_H;
+	w_sys = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
+			      "System Info", GR_ROOT_WINDOW_ID, x, y, SYS_W, SYS_H, C_CARD);
+	GrSelectEvents(w_sys, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_CLOSE_REQ |
+			      GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_KEY_DOWN);
+}
+
+static void
+term_reset(void)
+{
+	term_clear();
+	memset(thist, 0, sizeof thist);
+	thist_n = thist_pos = 0;
+	tin_len = 0;
+	term_prompt();
+}
 
 static void
 show_terminal(void)
 {
-	if (!term_shown) {
+	if (!term_shown) {			/* not open: a new window, a new session */
+		term_reset();
+		make_term_window();
 		GrMapWindow(w_term);
 		term_shown = 1;
+		term_min = 0;
+	} else if (term_min) {			/* minimized: back exactly as it was */
+		GrMapWindow(w_term);
+		term_min = 0;
 	}
 	GrRaiseWindow(w_term);
 	GrSetFocus(w_term);
@@ -813,8 +880,13 @@ static void
 show_sys(void)
 {
 	if (!sys_shown) {
+		make_sys_window();
 		GrMapWindow(w_sys);
 		sys_shown = 1;
+		sys_min = 0;
+	} else if (sys_min) {
+		GrMapWindow(w_sys);
+		sys_min = 0;
 	}
 	GrRaiseWindow(w_sys);
 	GrSetFocus(w_sys);
@@ -822,16 +894,30 @@ show_sys(void)
 	draw_bar();
 }
 
+/* a click on an open application's taskbar button: a window on screen is
+ * minimized, a minimized one comes back where it was */
 static void
-toggle_window(GR_WINDOW_ID w, int* shown, void (*open)(void))
+toggle_window(GR_WINDOW_ID w, int* minimized, void (*open)(void))
 {
-	if (*shown && GrGetFocus() == w) {
+	if (!*minimized) {
 		GrUnmapWindow(w);
-		*shown = 0;
+		*minimized = 1;
 		draw_bar();
 	} else {
 		open();
 	}
+}
+
+/* the close box (or `exit`): the window is destroyed and its taskbar button goes */
+static void
+close_window(GR_WINDOW_ID* w, int* shown, int* minimized)
+{
+	if (*w)
+		GrDestroyWindow(*w);
+	*w = 0;
+	*shown = 0;
+	*minimized = 0;
+	draw_bar();
 }
 
 /* events */
@@ -842,6 +928,8 @@ menu_activate(int item)
 	int id = menu_ids[item];
 
 	menu_hide();
+	if (tbusy && (id == MI_DOOM || id == MI_QUIT))
+		return;		/* not while a command is still running in the Terminal */
 	switch (id) {
 	case MI_TERM: show_terminal(); break;
 	case MI_DOOM: run_fullscreen("doom"); break;
@@ -868,11 +956,11 @@ on_click(int rx, int ry)
 
 		if (rx >= START_X && rx < START_X + START_W) { menu_show(); return; }
 		if (term_shown) {
-			if (rx >= btn_x(slot) && rx < btn_x(slot) + BTN_W) { toggle_window(w_term, &term_shown, show_terminal); return; }
+			if (rx >= btn_x(slot) && rx < btn_x(slot) + BTN_W) { toggle_window(w_term, &term_min, show_terminal); return; }
 			slot++;
 		}
 		if (sys_shown) {
-			if (rx >= btn_x(slot) && rx < btn_x(slot) + BTN_W) { toggle_window(w_sys, &sys_shown, show_sys); return; }
+			if (rx >= btn_x(slot) && rx < btn_x(slot) + BTN_W) { toggle_window(w_sys, &sys_min, show_sys); return; }
 		}
 	}
 }
@@ -933,7 +1021,7 @@ on_event(GR_EVENT* ev)
 			menu_hide();
 			break;
 		}
-		if (ev->keystroke.wid == w_term && term_shown)
+		if (ev->keystroke.wid == w_term && term_shown && !term_min)
 			term_key(&ev->keystroke);
 		break;
 
@@ -944,8 +1032,8 @@ on_event(GR_EVENT* ev)
 
 	case GR_EVENT_TYPE_CLOSE_REQ:
 		/* the close box hides a window; only Quit leaves the desktop */
-		if (ev->general.wid == w_term)      { GrUnmapWindow(w_term); term_shown = 0; draw_bar(); }
-		else if (ev->general.wid == w_sys)  { GrUnmapWindow(w_sys);  sys_shown = 0;  draw_bar(); }
+		if (ev->general.wid == w_term)      close_window(&w_term, &term_shown, &term_min);
+		else if (ev->general.wid == w_sys)  close_window(&w_sys, &sys_shown, &sys_min);
 		break;
 
 	case GR_EVENT_TYPE_ERROR:
@@ -990,11 +1078,6 @@ run_desktop(void)
 	term_h = TROWS * term_ch + 2 * TPAD;
 	if (term_w > scr_w - 40) term_w = scr_w - 40;
 
-	term_clear();
-	memset(thist, 0, sizeof thist);
-	thist_n = thist_pos = 0;
-	term_prompt();
-
 	/* wallpaper: an undecorated window of our own (the built-in window
 	 * manager consumes the root window's exposure) */
 	w_desk = GrNewWindowEx(GR_WM_PROPS_NODECORATE | GR_WM_PROPS_NOFOCUS,
@@ -1016,17 +1099,6 @@ run_desktop(void)
 	GrSelectEvents(w_menu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
 			       GR_EVENT_MASK_MOUSE_MOTION | GR_EVENT_MASK_MOUSE_POSITION);
 	/* not mapped until Applications is clicked */
-
-	w_term = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
-			       "Terminal", GR_ROOT_WINDOW_ID,
-			       (scr_w - term_w) > 420 ? 340 : (scr_w - term_w) / 2, 56, term_w, term_h, C_TERM_BG);
-	GrSelectEvents(w_term, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_CLOSE_REQ |
-			       GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_BUTTON_DOWN);
-
-	w_sys = GrNewWindowEx(GR_WM_PROPS_CAPTION | GR_WM_PROPS_CLOSEBOX,
-			      "System Info", GR_ROOT_WINDOW_ID, scr_w - 340 - 60, 96, 340, SYS_H, C_CARD);
-	GrSelectEvents(w_sys, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_CLOSE_REQ |
-			      GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_KEY_DOWN);
 
 	GrSelectEvents(GR_ROOT_WINDOW_ID, GR_EVENT_MASK_KEY_DOWN);
 	timer_tick = GrCreateTimer(w_desk, 250);
